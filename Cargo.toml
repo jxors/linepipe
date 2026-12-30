@@ -1,6 +1,6 @@
 [package]
 name = "linepipe"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "MPL-2.0"
 description = "DSL for pipelining data processing, with explicit control over paralellism and batching at each stage."

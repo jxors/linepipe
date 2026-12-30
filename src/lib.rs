@@ -149,6 +149,19 @@ pub trait Pipelined<'scope>: Sized {
         }
     }
 
+    /// Maps each item in the pipeline with `f`, in parallel on multiple threads at the same time.
+    /// For each thread, `init` is called. The value returned by it is passed to each map function as mutable state.
+    /// Ordering is not preserved.
+    fn par_map_init<I, F>(self, thread_count: ThreadCount, init: I, f: F) -> ParMapInit<Self, I, F> {
+        ParMapInit {
+            pipeline: self,
+            init,
+            f,
+            thread_count,
+            channel_cap: 32,
+        }
+    }
+
     /// Maps batches of items in the pipeline with `f`, sequentially on a single thread.
     /// Ordering is only preserved if the pipeline was already ordered.
     ///
@@ -368,6 +381,59 @@ where
             scope.spawn(move |_| {
                 while let Ok((index, item)) = inner.recv() {
                     match send.send((index, f(item))) {
+                        Ok(_) => (),
+                        Err(_) => return,
+                    }
+                }
+            });
+        }
+
+        recv
+    }
+
+    fn collect_thread_counts(&self, counts: &mut Vec<ThreadCount>) {
+        counts.push(self.thread_count);
+        self.pipeline.collect_thread_counts(counts);
+    }
+
+    fn buffer_size(mut self, size: usize) -> Self {
+        self.channel_cap = size;
+        self
+    }
+}
+
+/// A pipeline stage that maps items in parallel, with initialized state.
+pub struct ParMapInit<P, I, F> {
+    pipeline: P,
+    init: I,
+    f: F,
+    channel_cap: usize,
+    thread_count: ThreadCount,
+}
+
+impl<'scope, T, P: Pipelined<'scope>, S, I: Fn() -> S, F: Fn(&mut S, P::Output) -> T> Pipelined<'scope> for ParMapInit<P, I, F>
+where
+    F: Send + Clone + 'scope,
+    I: Send + Clone + 'scope,
+    T: Send + 'scope,
+    P::Output: Send + 'scope,
+{
+    type Output = T;
+    type Ordering = Unordered;
+
+    fn spawn(self, scope: &Scope<'scope>, thread_counts: &[usize]) -> IndexedReceiver<Self::Output> {
+        let inner = self.pipeline.spawn(scope, &thread_counts[1..]);
+        let (send, recv) = unbounded();
+
+        for _ in 0..thread_counts[0] {
+            let inner = inner.clone();
+            let send = send.clone();
+            let f = self.f.clone();
+            let init = self.init.clone();
+            scope.spawn(move |_| {
+                let mut state = init();
+                while let Ok((index, item)) = inner.recv() {
+                    match send.send((index, f(&mut state, item))) {
                         Ok(_) => (),
                         Err(_) => return,
                     }
