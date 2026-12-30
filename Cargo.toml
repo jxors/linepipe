@@ -1,0 +1,10 @@
+[package]
+name = "linepipe"
+version = "0.1.0"
+edition = "2024"
+license = "MPL-2.0"
+description = "DSL for pipelining data processing, with explicit control over paralellism and batching at each stage."
+
+[dependencies]
+crossbeam = "0.8.5"
+rayon = "1.12.0"
